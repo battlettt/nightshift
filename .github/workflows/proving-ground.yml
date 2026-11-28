@@ -32,7 +32,9 @@ jobs:
 
       - uses: helm/kind-action@v1
         with: { cluster_name: nightshift, config: ci/kind.yaml }
-      - run: echo "runner: $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM" | tee runner.txt
+      - name: record the runner
+        run: |
+          echo "runner: $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM" | tee runner.txt
 
       - name: build cardsharp into the cluster
         run: |
