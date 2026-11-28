@@ -62,12 +62,9 @@ jobs:
           kubectl -n cardsharp scale deploy/cardsharp-simulator --replicas=0
           kubectl -n cardsharp get pods -o wide
 
-      - name: install k6
-        run: |
-          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
-          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
-          sudo apt-get update -qq && sudo apt-get install -y -qq k6
-          until curl -s -o /dev/null -w '%{http_code}' -X POST localhost:30080/v1/transactions -d '[]' | grep -qE '^(2|4)'; do sleep 2; done
+      - uses: grafana/setup-k6-action@v1
+      - name: wait for the gateway on the host port
+        run: until curl -s -o /dev/null -w '%{http_code}' -X POST localhost:30080/v1/transactions -d '[]' | grep -qE '^(2|4)'; do sleep 2; done
 
       - name: ramp (find the knee, watch KEDA scale on lag)
         run: |

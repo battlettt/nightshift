@@ -58,12 +58,9 @@ jobs:
           helm install cardsharp charts/cardsharp -n cardsharp --create-namespace \
             --set image.tag=ci --set tracing.endpoint= --set simulator.rate=150 --wait --timeout 5m
           kubectl -n cardsharp get pods
+      - uses: grafana/setup-k6-action@v1
       - name: smoke load
         run: |
-          sudo gpg -k
-          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
-          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
-          sudo apt-get update && sudo apt-get install -y k6
           kubectl -n cardsharp port-forward svc/cardsharp-gateway 8080:8080 &
           sleep 3
           PROFILE=steady RATE=20 DURATION=60s GATEWAY=http://localhost:8080 SUMMARY=/tmp/k6.json k6 run loadtest/ingest.js
