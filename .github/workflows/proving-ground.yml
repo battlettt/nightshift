@@ -1,0 +1,114 @@
+# The proving ground: stand the workload up on a fresh kind cluster, find
+# where the gateway stops keeping up, watch KEDA add scorers as lag builds,
+# then kill scorers, the broker and a gateway under load and audit every
+# topic afterwards. Everything it measures is uploaded as an artifact, and
+# the numbers in the README and docs/results.md come from these runs.
+#
+# It runs on a GitHub runner rather than a laptop on purpose: the full
+# platform (Argo CD, kube-prometheus-stack, tracing) does not fit next to the
+# workload on an 8 GB machine, and a measurement taken on a starved laptop
+# measures the laptop. The runner is the same every time.
+name: proving-ground
+on:
+  workflow_dispatch:
+    inputs:
+      chaos_rate: { description: "batches/s during chaos (x20 txns)", default: "40" }
+      chaos_duration: { description: "chaos load duration", default: "6m" }
+  schedule:
+    - cron: "17 6 * * 1"   # weekly, so a regression in either repo shows up
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: battlettt/cardsharp, path: cardsharp }
+      - uses: azure/setup-helm@v4
+
+      - uses: helm/kind-action@v1
+        with: { cluster_name: nightshift, config: ci/kind.yaml }
+      - run: echo "runner: $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM" | tee runner.txt
+
+      - name: build cardsharp into the cluster
+        run: |
+          docker build -t ghcr.io/battlettt/cardsharp:ci cardsharp
+          kind load docker-image ghcr.io/battlettt/cardsharp:ci --name nightshift
+          echo "cardsharp $(git -C cardsharp rev-parse --short HEAD), nightshift $(git rev-parse --short HEAD)" | tee -a runner.txt
+
+      - name: platform pieces (CRDs, metrics-server, KEDA, Redpanda)
+        run: |
+          kubectl apply --server-side -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.95.2/stripped-down-crds.yaml
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+          helm install metrics-server metrics-server/metrics-server -n kube-system --set 'args={--kubelet-insecure-tls}' --wait
+          helm install keda kedacore/keda --version 2.21.1 -n keda --create-namespace --wait
+          kubectl create ns redpanda
+          kubectl -n redpanda apply -f platform/redpanda/
+          kubectl -n redpanda rollout status sts/redpanda --timeout=5m
+
+      - name: cardsharp
+        run: |
+          helm install cardsharp charts/cardsharp -n cardsharp --create-namespace \
+            --set image.tag=ci --set tracing.endpoint= --wait --timeout 5m
+          # Background traffic off: every transaction in this run comes from k6,
+          # so what k6 saw acknowledged can be compared with what was stored.
+          kubectl -n cardsharp scale deploy/cardsharp-simulator --replicas=0
+          kubectl -n cardsharp get pods -o wide
+
+      - name: install k6
+        run: |
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq k6
+          until curl -s -o /dev/null -w '%{http_code}' -X POST localhost:30080/v1/transactions -d '[]' | grep -qE '^(2|4)'; do sleep 2; done
+
+      - name: ramp (find the knee, watch KEDA scale on lag)
+        run: |
+          mkdir -p loadtest/results
+          ./scripts/sample-scaling.sh > loadtest/results/scaling.csv &
+          SAMPLER=$!
+          PROFILE=ramp SUMMARY=loadtest/results/ramp-summary.json k6 run loadtest/ingest.js \
+            | tee loadtest/results/ramp.txt || echo "ramp thresholds breached (expected: the ramp goes past the knee)"
+          # keep sampling while the backlog drains and KEDA scales back in
+          for i in $(seq 1 30); do
+            lag=$(tail -1 loadtest/results/scaling.csv | cut -d, -f5)
+            [ "${lag:-1}" = "0" ] && break; sleep 10
+          done
+          sleep 60; kill $SAMPLER
+          column -s, -t < loadtest/results/scaling.csv | awk 'NR==1 || NR%3==0'
+
+      - name: chaos (kill scorers, the broker and a gateway under load, then audit)
+        env:
+          RATE: ${{ inputs.chaos_rate || '40' }}
+          DURATION: ${{ inputs.chaos_duration || '6m' }}
+          GATEWAY: http://localhost:30080
+        run: |
+          ./scripts/sample-scaling.sh > chaos/scaling.csv &
+          SAMPLER=$!
+          ./chaos/run.sh
+          kill $SAMPLER || true
+          mkdir -p chaos/results && mv chaos/scaling.csv chaos/results/
+          grep -q "EXACTLY-ONCE HOLDS" chaos/results/*.txt
+
+      - name: upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proving-ground-${{ github.run_number }}
+          path: |
+            runner.txt
+            loadtest/results/
+            chaos/results/
+
+      - name: diagnostics
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl -n cardsharp get hpa,scaledobject
+          kubectl -n cardsharp logs -l app.kubernetes.io/part-of=cardsharp --tail=40 --prefix || true
+          kubectl -n cardsharp describe pods | tail -80

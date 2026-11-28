@@ -1,0 +1,10 @@
+# kind cluster for the proving-ground workflow. The gateway NodePort is
+# mapped to the runner, so killing a gateway pod does not cut k6 off the way
+# a kubectl port-forward to that pod would.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30080, hostPort: 30080 }
+  - role: worker
