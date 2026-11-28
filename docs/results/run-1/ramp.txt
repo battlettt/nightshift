@@ -1,0 +1,15 @@
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+     execution: local
+        script: loadtest/ingest.js
+        output: -
+     scenarios: (100.00%) 1 scenario, 400 max VUs, 5m15s max duration (incl. graceful stop):
+              * ingest: Up to 200.00 iterations/s for 4m45s over 6 stages (maxVUs: 50-400, gracefulStop: 30s)
+run k6-mwztljvl
+requests      26774 (93.9/s)
+transactions  535480 accepted, 0 refused
+failed        0.000%
+latency       p50 1.8 ms, p95 3.4 ms, p99 5.6 ms

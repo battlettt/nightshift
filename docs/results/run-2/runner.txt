@@ -1,0 +1,2 @@
+runner: 4 CPUs, 15 GB RAM
+cardsharp 3dc24dc, nightshift 6e386df

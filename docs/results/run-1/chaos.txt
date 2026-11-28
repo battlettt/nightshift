@@ -1,0 +1,28 @@
+02:59:19 load: 40 batches/s x 20 txns for 6m
+02:59:50 SIGKILL cardsharp-scorer-7b8c48b8-7x8lq
+03:00:30 SIGKILL cardsharp-scorer-7b8c48b8-kg8np
+03:01:10 SIGKILL cardsharp-scorer-7b8c48b8-jhcrx
+03:01:50 SIGKILL redpanda-0
+03:02:35 SIGKILL cardsharp-gateway-6ff55bd479-5ckzw
+03:03:06 SIGKILL cardsharp-scorer-7b8c48b8-9bmtj
+03:03:46 SIGKILL cardsharp-scorer-7b8c48b8-75cw4
+03:04:26 waiting for k6 to finish
+03:05:19 k6 thresholds breached (see chaos/results/k6.txt)
+run k6-mwztv2s7
+requests      14069 (39.1/s)
+transactions  266600 accepted, 14780 refused
+failed        5.253%
+latency       p50 1.7 ms, p95 1810.0 ms, p99 10000.3 ms
+time="2026-11-28T03:05:19Z" level=error msg="thresholds on metrics 'http_req_failed' have been crossed"
+03:05:19 auditing
+[PASS] scorer group fully caught up (lag 0)
+       read 803261 records: 803260 distinct transactions for 20851 cards, 0 retried duplicates, 1 malformed
+[PASS] every card with transactions has committed state (0 missing)
+[PASS] no transaction lost (0 unapplied)
+[PASS] no transaction applied twice (0 extra applications)
+[PASS] no duplicate alerts across 686654 alerted transactions (0 duplicates)
+[PASS] every alert refers to a real transaction (0 orphans)
+[PASS] dead-letter topic holds every malformed record exactly once (1 of 1)
+EXACTLY-ONCE HOLDS
+03:05:59 results in chaos/results/20261128-025919.txt
+(k6 per-request timeout warnings during the broker outage removed; 465 lines)
