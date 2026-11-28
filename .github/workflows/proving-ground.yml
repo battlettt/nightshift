@@ -12,6 +12,7 @@ name: proving-ground
 on:
   workflow_dispatch:
     inputs:
+      ramp_peak: { description: "batches/s at the top of the ramp (x20 txns)", default: "600" }
       chaos_rate: { description: "batches/s during chaos (x20 txns)", default: "40" }
       chaos_duration: { description: "chaos load duration", default: "6m" }
   schedule:
@@ -71,7 +72,7 @@ jobs:
           mkdir -p loadtest/results
           ./scripts/sample-scaling.sh > loadtest/results/scaling.csv &
           SAMPLER=$!
-          PROFILE=ramp SUMMARY=loadtest/results/ramp-summary.json k6 run loadtest/ingest.js \
+          PROFILE=ramp PEAK=${{ inputs.ramp_peak || '600' }} SUMMARY=loadtest/results/ramp-summary.json k6 run loadtest/ingest.js \
             | tee loadtest/results/ramp.txt || echo "ramp thresholds breached (expected: the ramp goes past the knee)"
           # keep sampling while the backlog drains and KEDA scales back in
           for i in $(seq 1 30); do

@@ -77,6 +77,14 @@ spec:
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
+        scaleUp:
+          # Killing a scorer moves its partitions to the survivors, and lag
+          # jumps for 10 to 30 seconds while they restore state. Without a
+          # window KEDA read every such spike as load and went 2 -> 12
+          # replicas at 800 txn/s in the first proving-ground run. Lag has
+          # to persist this long before it counts.
+          stabilizationWindowSeconds: {{ .Values.scorer.keda.scaleUpStabilizationSeconds }}
+          policies: [{ type: Percent, value: 100, periodSeconds: 30 }]
         scaleDown:
           # Every scale-down is a rebalance and a state restore; do it slowly.
           stabilizationWindowSeconds: 300

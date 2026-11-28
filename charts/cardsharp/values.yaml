@@ -28,6 +28,7 @@ scorer:
     minReplicas: 2
     maxReplicas: 12
     lagThreshold: "1500"   # records of lag per replica before adding one
+    scaleUpStabilizationSeconds: 45   # see the ScaledObject; outlasts a rebalance
     cooldownSeconds: 120
   replicas: 2
   thresholds: { review: "0.60", block: "0.85" }

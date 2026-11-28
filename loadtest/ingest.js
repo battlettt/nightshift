@@ -1,6 +1,7 @@
 // k6 load test for the cardsharp gateway.
 //
 //   k6 run loadtest/ingest.js                       # ramp to find the knee
+//   PEAK=600 k6 run loadtest/ingest.js              # ramp higher (batches/s)
 //   PROFILE=steady RATE=50 DURATION=6m k6 run ...   # constant load (chaos runs)
 //
 // Each request is a batch of BATCH transactions, the way a payment terminal
@@ -14,6 +15,8 @@ const BASE = __ENV.GATEWAY || 'http://localhost:30080';
 const BATCH = parseInt(__ENV.BATCH || '20');
 const RUN = __ENV.RUN_ID || `k6-${Date.now().toString(36)}`;
 const PROFILE = __ENV.PROFILE || 'ramp';
+const PEAK = parseInt(__ENV.PEAK || '200');      // batches/s at the top of the ramp
+const CARDS = parseInt(__ENV.CARDS || '200000'); // a big pool keeps each card's pace human
 
 const accepted = new Counter('txns_accepted');
 const refused = new Counter('txns_refused');
@@ -24,11 +27,12 @@ const ramp = {
   startRate: 10, timeUnit: '1s',
   preAllocatedVUs: 50, maxVUs: 400,
   stages: [
-    { target: 25, duration: '30s' },
-    { target: 50, duration: '1m' },
-    { target: 100, duration: '1m' },
-    { target: 150, duration: '1m' },
-    { target: 200, duration: '1m' },
+    { target: Math.round(PEAK / 8), duration: '30s' },
+    { target: Math.round(PEAK / 4), duration: '1m' },
+    { target: Math.round(PEAK / 2), duration: '1m' },
+    { target: Math.round(PEAK * 3 / 4), duration: '1m' },
+    { target: PEAK, duration: '1m' },
+    { target: PEAK, duration: '1m' },   // hold at the top long enough for KEDA to act
     { target: 0, duration: '15s' },
   ],
 };
@@ -52,19 +56,26 @@ export const options = {
 const CITIES = [[43.4643, -80.5204], [43.4516, -80.4925], [43.6532, -79.3832], [45.5019, -73.5674]];
 const CATS = ['grocery', 'gas', 'restaurant', 'coffee', 'pharmacy', 'clothing', 'online_retail'];
 
+// Each card behaves like one person: a home city, a handful of regular
+// shops, and a typical ticket size, all derived from its number. Purely
+// random traffic (any card, any city, any shop) looks like a fraud ring to
+// the scorer, which is fine for throughput but makes the alert numbers
+// meaningless.
 function txn(i) {
-  const card = `card-k6-${(Math.floor(Math.random() * 20000)).toString().padStart(5, '0')}`;
-  const [lat, lon] = CITIES[Math.floor(Math.random() * CITIES.length)];
-  const cat = CATS[Math.floor(Math.random() * CATS.length)];
+  const n = Math.floor(Math.random() * CARDS);
+  const home = CITIES[n % 7 < 4 ? 0 : n % 7 < 6 ? 1 : 2];
+  const cat = CATS[(n + Math.floor(Math.random() * 3)) % CATS.length];
+  const typical = 400 + (n % 40) * 150;
   return {
     v: 2,
     id: `${RUN}-${__VU}-${__ITER}-${i}`,
-    card_id: card,
-    merchant_id: `m-k6-${Math.floor(Math.random() * 500)}`,
+    card_id: `card-k6-${n.toString().padStart(6, '0')}`,
+    merchant_id: `m-k6-${(n * 7 + Math.floor(Math.random() * 6)) % 500}`,
     category: cat,
-    amount_cents: 300 + Math.floor(Math.random() * 15000),
+    amount_cents: Math.round(typical * (0.6 + Math.random() * 0.8)),
     currency: 'CAD',
-    lat, lon,
+    lat: home[0] + (Math.random() - 0.5) * 0.04,
+    lon: home[1] + (Math.random() - 0.5) * 0.04,
     channel: cat === 'online_retail' ? 'online' : 'card_present',
     event_time: new Date().toISOString(),
   };
