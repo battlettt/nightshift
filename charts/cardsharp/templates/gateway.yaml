@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cardsharp-gateway
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels: {{- include "cardsharp.selector" "gateway" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "cardsharp.selector" "gateway" | nindent 8 }}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "cardsharp.selector" "gateway" | nindent 14 }}
+      containers:
+        - name: gateway
+          {{- include "cardsharp.image" . | nindent 10 }}
+          command: [gateway]
+          env:
+            {{- include "cardsharp.env" . | nindent 12 }}
+            - { name: CARDSHARP_ADDR, value: ":8080" }
+          ports:
+            - { name: ops, containerPort: 8080 }
+          {{- include "cardsharp.probes" . | nindent 10 }}
+          {{- include "cardsharp.securityContext" . | nindent 10 }}
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cardsharp-gateway
+  labels:
+    {{- include "cardsharp.labels" . | nindent 4 }}
+    {{- include "cardsharp.selector" "gateway" | nindent 4 }}
+spec:
+  type: NodePort
+  selector: {{- include "cardsharp.selector" "gateway" | nindent 4 }}
+  ports:
+    - { name: ops, port: 8080, targetPort: ops, nodePort: {{ .Values.gateway.nodePort }} }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: cardsharp-gateway
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: cardsharp-gateway }
+  minReplicas: {{ .Values.gateway.hpa.min }}
+  maxReplicas: {{ .Values.gateway.hpa.max }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ .Values.gateway.hpa.cpu }} }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cardsharp-gateway
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- include "cardsharp.selector" "gateway" | nindent 6 }}

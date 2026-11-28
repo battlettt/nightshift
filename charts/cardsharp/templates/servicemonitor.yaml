@@ -1,0 +1,13 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cardsharp
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: cardsharp
+  endpoints:
+    - port: ops
+      path: /metrics
+      interval: 15s

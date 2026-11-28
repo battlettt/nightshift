@@ -1,0 +1,82 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: install kubeconform
+        run: |
+          curl -sL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz
+          sudo mv kubeconform /usr/local/bin/
+      - name: dashboard is generated from code
+        run: |
+          python3 scripts/build_dashboard.py
+          git diff --exit-code charts/cardsharp/dashboards || (echo "run 'make dashboard'" && exit 1)
+      - run: make lint
+
+  # Stand the workload up on a throwaway kind cluster, push real traffic
+  # through it, and run the exactly-once audit. Argo CD, Grafana and tracing
+  # are left out to fit a CI runner; the cardsharp chart, Redpanda and KEDA
+  # are the real thing.
+  e2e:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: battlettt/cardsharp, path: cardsharp }
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+        with: { cluster_name: nightshift }
+      - name: build cardsharp image into kind
+        run: |
+          docker build -t ghcr.io/battlettt/cardsharp:ci cardsharp
+          kind load docker-image ghcr.io/battlettt/cardsharp:ci --name nightshift
+      - name: CRDs and KEDA
+        run: |
+          kubectl apply --server-side -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.95.2/stripped-down-crds.yaml
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm install keda kedacore/keda --version 2.21.1 -n keda --create-namespace --wait
+      - name: Redpanda
+        run: |
+          kubectl create ns redpanda
+          kubectl -n redpanda apply -f platform/redpanda/
+          kubectl -n redpanda rollout status sts/redpanda --timeout=5m
+      - name: cardsharp
+        run: |
+          helm install cardsharp charts/cardsharp -n cardsharp --create-namespace \
+            --set image.tag=ci --set tracing.endpoint= --set simulator.rate=150 --wait --timeout 5m
+          kubectl -n cardsharp get pods
+      - name: smoke load
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update && sudo apt-get install -y k6
+          kubectl -n cardsharp port-forward svc/cardsharp-gateway 8080:8080 &
+          sleep 3
+          PROFILE=steady RATE=20 DURATION=60s GATEWAY=http://localhost:8080 SUMMARY=/tmp/k6.json k6 run loadtest/ingest.js
+      - name: exactly-once audit
+        run: |
+          kubectl -n cardsharp scale deploy/cardsharp-simulator --replicas=0
+          kubectl -n cardsharp create job audit --image=ghcr.io/battlettt/cardsharp:ci -- audit -brokers redpanda-0.redpanda.redpanda.svc.cluster.local:9092 -wait 5m
+          kubectl -n cardsharp wait --for=condition=complete --timeout=10m job/audit || true
+          kubectl -n cardsharp logs job/audit
+          kubectl -n cardsharp logs job/audit | grep -q "EXACTLY-ONCE HOLDS"
+      - name: diagnostics
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl -n cardsharp logs -l app.kubernetes.io/part-of=cardsharp --tail=50 --prefix || true
+          kubectl -n cardsharp describe pods | tail -80

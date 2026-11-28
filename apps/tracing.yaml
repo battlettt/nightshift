@@ -1,0 +1,66 @@
+# OpenTelemetry Collector in front of Jaeger. Services send OTLP to the
+# collector, which batches, caps its own memory, and forwards to Jaeger.
+# Swapping Jaeger for Tempo or a vendor is a collector config change, not a
+# change to any service.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tracing
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  sources:
+    - repoURL: https://github.com/battlettt/nightshift.git
+      targetRevision: main
+      path: platform/jaeger
+    - repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+      chart: opentelemetry-collector
+      targetRevision: 0.183.2
+      helm:
+        valuesObject:
+          mode: deployment
+          fullnameOverride: otel-collector
+          image:
+            repository: otel/opentelemetry-collector-contrib
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports:
+            jaeger-compact: { enabled: false }
+            jaeger-thrift: { enabled: false }
+            jaeger-grpc: { enabled: false }
+            zipkin: { enabled: false }
+          config:
+            receivers:
+              jaeger: null
+              zipkin: null
+              prometheus: null
+            processors:
+              memory_limiter:
+                check_interval: 1s
+                limit_percentage: 80
+                spike_limit_percentage: 20
+              batch: {}
+            exporters:
+              otlp/jaeger:
+                endpoint: jaeger.observability.svc:4317
+                tls: { insecure: true }
+            service:
+              pipelines:
+                traces:
+                  receivers: [otlp]
+                  processors: [memory_limiter, batch]
+                  exporters: [otlp/jaeger]
+                metrics: null
+                logs: null
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]
+    retry:
+      limit: 10
+      backoff: { duration: 10s, factor: 2, maxDuration: 3m }

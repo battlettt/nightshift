@@ -1,0 +1,119 @@
+{{- $fresh := .Values.slo.freshnessTarget -}}
+{{- $ingest := .Values.slo.ingestTarget -}}
+{{- $le := .Values.slo.freshnessSeconds -}}
+{{- $rb := .Values.slo.runbookBase -}}
+# Two SLOs, alerted with multi-window, multi-burn-rate rules (Google SRE
+# Workbook, ch. 5). A fast burn pages: at 14.4x the budget is gone in about
+# two days, and both the 1h and the 5m window must agree so a blip that has
+# already recovered does not wake anyone. A slow burn opens a ticket.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cardsharp-slo
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: cardsharp-slo-recording
+      interval: 30s
+      rules:
+        {{- range $w := list "5m" "30m" "1h" "6h" "3d" }}
+        # Freshness: share of transactions NOT scored within {{ $le }}s of reaching the gateway.
+        - record: cardsharp:freshness_errors:ratio_rate{{ $w }}
+          expr: |
+            1 - (
+              sum(rate(cardsharp_e2e_seconds_bucket{le="{{ $le }}"}[{{ $w }}]))
+              /
+              clamp_min(sum(rate(cardsharp_e2e_seconds_count[{{ $w }}])), 1e-9)
+            )
+        # Ingest: share of transactions sent to the gateway that Kafka did not store.
+        - record: cardsharp:ingest_errors:ratio_rate{{ $w }}
+          expr: |
+            sum(rate(cardsharp_gateway_rejected_total{reason=~"kafka_.*"}[{{ $w }}]))
+            /
+            clamp_min(
+              sum(rate(cardsharp_gateway_accepted_total[{{ $w }}]))
+              + sum(rate(cardsharp_gateway_rejected_total{reason=~"kafka_.*"}[{{ $w }}])),
+              1e-9)
+        {{- end }}
+        # Error budget left over the 3-day window, as a fraction (1 = untouched).
+        - record: cardsharp:freshness_budget_remaining
+          expr: 1 - (cardsharp:freshness_errors:ratio_rate3d / {{ subf 1.0 $fresh }})
+        - record: cardsharp:ingest_budget_remaining
+          expr: 1 - (cardsharp:ingest_errors:ratio_rate3d / {{ subf 1.0 $ingest }})
+
+    - name: cardsharp-slo-alerts
+      rules:
+        - alert: CardsharpFreshnessBudgetBurnFast
+          expr: |
+            cardsharp:freshness_errors:ratio_rate1h > (14.4 * {{ subf 1.0 $fresh }})
+            and
+            cardsharp:freshness_errors:ratio_rate5m > (14.4 * {{ subf 1.0 $fresh }})
+          labels: { severity: page, slo: freshness }
+          annotations:
+            summary: Transactions are taking longer than {{ $le }}s to score, fast enough to spend the month's error budget in about two days.
+            runbook_url: {{ $rb }}/freshness-burn.md
+        - alert: CardsharpFreshnessBudgetBurnSlow
+          expr: |
+            cardsharp:freshness_errors:ratio_rate6h > (6 * {{ subf 1.0 $fresh }})
+            and
+            cardsharp:freshness_errors:ratio_rate30m > (6 * {{ subf 1.0 $fresh }})
+          labels: { severity: ticket, slo: freshness }
+          annotations:
+            summary: Scoring latency has been eating the error budget steadily for hours.
+            runbook_url: {{ $rb }}/freshness-burn.md
+        - alert: CardsharpIngestBudgetBurnFast
+          expr: |
+            cardsharp:ingest_errors:ratio_rate1h > (14.4 * {{ subf 1.0 $ingest }})
+            and
+            cardsharp:ingest_errors:ratio_rate5m > (14.4 * {{ subf 1.0 $ingest }})
+          labels: { severity: page, slo: ingest }
+          annotations:
+            summary: The gateway is turning transactions away because Kafka is not acknowledging writes.
+            runbook_url: {{ $rb }}/ingest-burn.md
+        - alert: CardsharpIngestBudgetBurnSlow
+          expr: |
+            cardsharp:ingest_errors:ratio_rate6h > (6 * {{ subf 1.0 $ingest }})
+            and
+            cardsharp:ingest_errors:ratio_rate30m > (6 * {{ subf 1.0 $ingest }})
+          labels: { severity: ticket, slo: ingest }
+          annotations:
+            summary: A steady trickle of transactions is failing to reach Kafka.
+            runbook_url: {{ $rb }}/ingest-burn.md
+
+    - name: cardsharp-invariants
+      rules:
+        - alert: CardsharpDuplicateAlerts
+          expr: increase(cardsharp_console_duplicate_alerts_total[10m]) > 0
+          labels: { severity: page }
+          annotations:
+            summary: The same transaction produced two alerts. Exactly-once processing is broken.
+            runbook_url: {{ $rb }}/duplicate-alerts.md
+        - alert: CardsharpScorerFallingBehind
+          expr: max(cardsharp_consumer_lag{group="cardsharp-scorer"}) > 20000
+          for: 5m
+          labels: { severity: ticket }
+          annotations:
+            summary: "Scorers are {{`{{ $value | humanize }}`}} transactions behind and not catching up."
+            runbook_url: {{ $rb }}/scorer-lag.md
+        - alert: CardsharpDeadLettersRising
+          expr: |
+            sum(rate(cardsharp_scorer_records_total{outcome="dlq"}[10m]))
+            / clamp_min(sum(rate(cardsharp_scorer_records_total[10m])), 1e-9) > 0.01
+          for: 10m
+          labels: { severity: ticket }
+          annotations:
+            summary: More than 1% of transactions cannot be decoded. A producer is sending a format the scorer does not understand.
+            runbook_url: {{ $rb }}/dead-letters.md
+        - alert: CardsharpTransactionAborts
+          expr: sum(rate(cardsharp_scorer_txn_aborts_total[5m])) > 0.2
+          for: 10m
+          labels: { severity: ticket }
+          annotations:
+            summary: Scorer batches keep aborting. Usually a rebalance loop or a struggling broker.
+            runbook_url: {{ $rb }}/scorer-lag.md
+        - alert: CardsharpMerchantCompromised
+          expr: max(cardsharp_flagged_merchants) > 0
+          labels: { severity: info, team: fraud-ops }
+          annotations:
+            summary: "The investigator has flagged {{`{{ $value }}`}} merchant(s) as a likely skimming point. Fraud operations should contact them."
+            runbook_url: {{ $rb }}/merchant-compromised.md

@@ -1,0 +1,63 @@
+image:
+  repository: ghcr.io/battlettt/cardsharp
+  tag: latest
+  pullPolicy: IfNotPresent
+
+kafka:
+  brokers: redpanda-0.redpanda.redpanda.svc.cluster.local:9092
+  partitions: 12
+  replication: 1
+
+tracing:
+  # OTLP endpoint of the OpenTelemetry Collector. Empty disables tracing.
+  endpoint: http://otel-collector.observability.svc:4317
+
+gateway:
+  replicas: 2
+  nodePort: 30080
+  hpa: { min: 2, max: 6, cpu: 70 }
+  resources:
+    requests: { cpu: 100m, memory: 48Mi }
+    limits: { memory: 256Mi }
+
+scorer:
+  # KEDA owns the replica count. One scorer per partition is the ceiling:
+  # a 13th replica would sit idle with nothing assigned.
+  keda:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 12
+    lagThreshold: "1500"   # records of lag per replica before adding one
+    cooldownSeconds: 120
+  replicas: 2
+  thresholds: { review: "0.60", block: "0.85" }
+  resources:
+    requests: { cpu: 100m, memory: 96Mi }
+    limits: { memory: 384Mi }
+
+sleuth:
+  every: 10s
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { memory: 512Mi }
+
+console:
+  nodePort: 30083
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 384Mi }
+
+simulator:
+  enabled: true
+  rate: 200          # transactions per second of background traffic
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+slo:
+  # 99% of transactions scored within 500 ms of reaching the gateway.
+  freshnessTarget: 0.99
+  freshnessSeconds: "0.5"
+  # 99.9% of transactions sent to the gateway are stored.
+  ingestTarget: 0.999
+  runbookBase: https://github.com/battlettt/nightshift/blob/main/docs/runbooks

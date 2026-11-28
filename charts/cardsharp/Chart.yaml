@@ -1,0 +1,7 @@
+apiVersion: v2
+name: cardsharp
+description: Real-time card fraud detection on Kafka, with SLOs, lag-based autoscaling and dashboards.
+type: application
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/battlettt/cardsharp

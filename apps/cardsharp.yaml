@@ -1,0 +1,32 @@
+# The workload. Wave 0: needs Redpanda running and the monitoring and KEDA
+# CRDs installed. The image tag is pinned by CI (see .github/workflows).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cardsharp
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cardsharp
+  source:
+    repoURL: https://github.com/battlettt/nightshift.git
+    targetRevision: main
+    path: charts/cardsharp
+    helm:
+      valueFiles: [values.yaml]
+  # KEDA owns the scorer's replica count; do not let Argo CD fight it.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: cardsharp-scorer
+      jsonPointers: [/spec/replicas]
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, SkipDryRunOnMissingResource=true, RespectIgnoreDifferences=true]
+    retry:
+      limit: 20
+      backoff: { duration: 10s, factor: 2, maxDuration: 3m }

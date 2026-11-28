@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cardsharp-dashboard
+  labels:
+    grafana_dashboard: "1"
+    {{- include "cardsharp.labels" . | nindent 4 }}
+data:
+  cardsharp.json: |-
+{{ .Files.Get "dashboards/cardsharp.json" | indent 4 }}

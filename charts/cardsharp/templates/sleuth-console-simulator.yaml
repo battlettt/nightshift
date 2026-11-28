@@ -1,0 +1,108 @@
+# sleuth: a single investigator. Recreate, never two at once: two would
+# publish competing verdicts while the old one drains.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cardsharp-sleuth
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "cardsharp.selector" "sleuth" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "cardsharp.selector" "sleuth" | nindent 8 }}
+    spec:
+      containers:
+        - name: sleuth
+          {{- include "cardsharp.image" . | nindent 10 }}
+          command: [sleuth]
+          env:
+            {{- include "cardsharp.env" . | nindent 12 }}
+            - { name: CARDSHARP_ADDR, value: ":8082" }
+            - { name: CARDSHARP_SLEUTH_EVERY, value: {{ .Values.sleuth.every | quote }} }
+          ports:
+            - { name: ops, containerPort: 8082 }
+          {{- include "cardsharp.probes" . | nindent 10 }}
+          {{- include "cardsharp.securityContext" . | nindent 10 }}
+          resources: {{- toYaml .Values.sleuth.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cardsharp-sleuth
+  labels:
+    {{- include "cardsharp.labels" . | nindent 4 }}
+    {{- include "cardsharp.selector" "sleuth" | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "cardsharp.selector" "sleuth" | nindent 4 }}
+  ports:
+    - { name: ops, port: 8082, targetPort: ops }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cardsharp-console
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "cardsharp.selector" "console" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "cardsharp.selector" "console" | nindent 8 }}
+    spec:
+      containers:
+        - name: console
+          {{- include "cardsharp.image" . | nindent 10 }}
+          command: [console]
+          env:
+            {{- include "cardsharp.env" . | nindent 12 }}
+            - { name: CARDSHARP_ADDR, value: ":8083" }
+            - { name: CARDSHARP_GRPC_ADDR, value: ":9090" }
+          ports:
+            - { name: ops, containerPort: 8083 }
+            - { name: grpc, containerPort: 9090 }
+          {{- include "cardsharp.probes" . | nindent 10 }}
+          {{- include "cardsharp.securityContext" . | nindent 10 }}
+          resources: {{- toYaml .Values.console.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cardsharp-console
+  labels:
+    {{- include "cardsharp.labels" . | nindent 4 }}
+    {{- include "cardsharp.selector" "console" | nindent 4 }}
+spec:
+  type: NodePort
+  selector: {{- include "cardsharp.selector" "console" | nindent 4 }}
+  ports:
+    - { name: ops, port: 8083, targetPort: ops, nodePort: {{ .Values.console.nodePort }} }
+    - { name: grpc, port: 9090, targetPort: grpc }
+{{- if .Values.simulator.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cardsharp-simulator
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "cardsharp.selector" "simulator" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "cardsharp.selector" "simulator" | nindent 8 }}
+    spec:
+      containers:
+        - name: simulator
+          {{- include "cardsharp.image" . | nindent 10 }}
+          command: [simulator, -gateway, "http://cardsharp-gateway:8080", -rate, {{ .Values.simulator.rate | quote }}, -loop]
+          env:
+            {{- include "cardsharp.env" . | nindent 12 }}
+          {{- include "cardsharp.securityContext" . | nindent 10 }}
+          resources: {{- toYaml .Values.simulator.resources | nindent 12 }}
+{{- end }}

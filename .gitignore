@@ -1,0 +1,5 @@
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/.terraform.lock.hcl.bak
+chaos/results/k6-summary.json
+loadtest/results/*.json

@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cardsharp-scorer
+  labels: {{- include "cardsharp.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.scorer.keda.enabled }}
+  replicas: {{ .Values.scorer.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "cardsharp.selector" "scorer" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "cardsharp.selector" "scorer" | nindent 8 }}
+    spec:
+      # Long enough to finish the in-flight Kafka transaction and leave the
+      # group cleanly, so the rebalance is a handoff, not a timeout.
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "cardsharp.selector" "scorer" | nindent 14 }}
+      containers:
+        - name: scorer
+          {{- include "cardsharp.image" . | nindent 10 }}
+          command: [scorer]
+          env:
+            {{- include "cardsharp.env" . | nindent 12 }}
+            - { name: CARDSHARP_ADDR, value: ":8081" }
+            - { name: CARDSHARP_REVIEW_AT, value: {{ .Values.scorer.thresholds.review | quote }} }
+            - { name: CARDSHARP_BLOCK_AT, value: {{ .Values.scorer.thresholds.block | quote }} }
+          ports:
+            - { name: ops, containerPort: 8081 }
+          # Ready only after its partitions' card state is restored.
+          {{- include "cardsharp.probes" . | nindent 10 }}
+          {{- include "cardsharp.securityContext" . | nindent 10 }}
+          resources: {{- toYaml .Values.scorer.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cardsharp-scorer
+  labels:
+    {{- include "cardsharp.labels" . | nindent 4 }}
+    {{- include "cardsharp.selector" "scorer" | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "cardsharp.selector" "scorer" | nindent 4 }}
+  ports:
+    - { name: ops, port: 8081, targetPort: ops }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cardsharp-scorer
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- include "cardsharp.selector" "scorer" | nindent 6 }}
+{{- if .Values.scorer.keda.enabled }}
+---
+# Scale on what actually matters for a stream processor: how far behind the
+# log it is. CPU says little here; a scorer waiting on transaction commits
+# can be idle on CPU and still falling behind.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: cardsharp-scorer
+spec:
+  scaleTargetRef: { name: cardsharp-scorer }
+  minReplicaCount: {{ .Values.scorer.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.scorer.keda.maxReplicas }}
+  cooldownPeriod: {{ .Values.scorer.keda.cooldownSeconds }}
+  pollingInterval: 15
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          # Every scale-down is a rebalance and a state restore; do it slowly.
+          stabilizationWindowSeconds: 300
+          policies: [{ type: Pods, value: 1, periodSeconds: 60 }]
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ .Values.kafka.brokers }}
+        consumerGroup: cardsharp-scorer
+        topic: cardsharp.txns
+        lagThreshold: {{ .Values.scorer.keda.lagThreshold | quote }}
+        offsetResetPolicy: earliest
+        allowIdleConsumers: "false"   # never more replicas than partitions
+{{- end }}

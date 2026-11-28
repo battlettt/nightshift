@@ -1,0 +1,27 @@
+# Argo CD trimmed for a laptop: no SSO, no notifications, one of everything.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 1
+configs:
+  params:
+    server.insecure: true
+  cm:
+    timeout.reconciliation: 60s
+server:
+  service:
+    type: NodePort
+    nodePortHttp: 30443
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+redis:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
