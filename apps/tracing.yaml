@@ -30,6 +30,10 @@ spec:
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { memory: 256Mi }
+          # The contrib image takes ~30s to start on a busy laptop; the chart's
+          # default probes kill it first and it never gets out of a crash loop.
+          livenessProbe: { initialDelaySeconds: 30, timeoutSeconds: 5, periodSeconds: 15, failureThreshold: 6 }
+          readinessProbe: { initialDelaySeconds: 10, timeoutSeconds: 5, periodSeconds: 10, failureThreshold: 6 }
           ports:
             jaeger-compact: { enabled: false }
             jaeger-thrift: { enabled: false }

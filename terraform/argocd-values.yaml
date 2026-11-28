@@ -11,12 +11,21 @@ configs:
   cm:
     timeout.reconciliation: 60s
 server:
+  # A laptop VM shares 4 CPUs between the control plane and everything Argo
+  # is installing. Default 1s probe timeouts restart-loop under that load.
+  livenessProbe: { timeoutSeconds: 10, periodSeconds: 20, failureThreshold: 6 }
+  readinessProbe: { timeoutSeconds: 10, periodSeconds: 15, failureThreshold: 6 }
   service:
     type: NodePort
     nodePortHttp: 30443
+    nodePortHttps: 30444  # the chart defaults this to 30443 too, which collides
   resources:
     requests: { cpu: 50m, memory: 64Mi }
 repoServer:
+  # A laptop VM shares 4 CPUs between the control plane and everything Argo
+  # is installing. Default 1s probe timeouts restart-loop under that load.
+  livenessProbe: { timeoutSeconds: 10, periodSeconds: 20, failureThreshold: 6 }
+  readinessProbe: { timeoutSeconds: 10, periodSeconds: 15, failureThreshold: 6 }
   resources:
     requests: { cpu: 50m, memory: 128Mi }
 controller:

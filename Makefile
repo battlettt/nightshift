@@ -6,9 +6,10 @@ export KUBECONFIG := $(HOME)/.kube/$(CLUSTER)
 
 .PHONY: up image down status load chaos urls lint dashboard
 
-up:          ## kind cluster + Argo CD (Terraform), then Argo CD syncs everything else from git
+up:          ## build the image, then kind + Argo CD (Terraform); Argo CD syncs everything else from git
+	docker build -t $(IMAGE) $(CARDSHARP)   # first, so the compile does not starve a booting cluster
 	cd terraform && terraform init -upgrade >/dev/null && terraform apply -auto-approve
-	@$(MAKE) --no-print-directory image
+	kind load docker-image $(IMAGE) --name $(CLUSTER)
 	@echo "Argo CD is syncing the platform; 'make status' to watch."
 
 image:       ## build cardsharp locally and load it into kind (no registry round trip)
